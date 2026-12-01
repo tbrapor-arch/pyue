@@ -33,7 +33,7 @@ Private companion: `tbrapor-arch/pyue-private`.
 - **Database** (6 Nov 2026): `make db` → `data/build/yue.db`, 137k entries from rime-cantonese (words, character readings
   with their share), frequency rank from rime's essay list, CC-CEDICT for the Mandarin side. Each word is labelled
   `same` (ordinary Mandarin word: 我), `partial` (Mandarin has the characters, Cantonese use differs: 係, 睇) or
-  `different` (Cantonese-only: 佢, 嘢, 冇 → 沒有). `make lookup W=…` takes characters or Jyutping (no tones = any tone).
+  `different` (Cantonese-only: 佢, 嘢, 冇 → 沒有). A word CC-CEDICT lacks is cut into CC-CEDICT entries and judged by its pieces (`classify()` in `tools/build_db.py`): a Cantonese-only character (`course/yuezi.yaml`), an unknown piece or a Cantonese-only piece → `different`; a short transparent compound of Mandarin entries (新移民) not listed by CC-Canto/words.hk → `same`; otherwise `different` if CC-Canto/words.hk lists it, else `partial`. `make lookup W=…` takes characters or Jyutping (no tones = any tone).
 - **App ported** (6 Nov 2026): Tsheh-tû's template, tabs and notebook look, with Jyutping, a 粵 icon, separate
   storage keys (`pyue:`) and sync gist (`pyue-progress.json`), since both apps share the github.io origin.
   - Lessons tab: lesson 0 (reading Jyutping), then the 進修 cover and the P1–P70 grid. The base 1–100 grid is drawn

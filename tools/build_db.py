@@ -37,28 +37,107 @@ CANT = re.compile(r'Cantonese|\(Cant\.\)')
 EQUIV = re.compile(r'Mandarin equivalent: ([^|\]\[)]+)')
 
 
+VARIANT = re.compile(r"(?:old |ancient |Taiwan |Japanese |archaic )?variant of ([^\s|\[,;]+)")
+
+
+def cantonese_chars():
+    """Characters that only written Cantonese uses: course/yuezi.yaml (its groups except the borderline one, which
+    holds characters Mandarin writes too, and `more:`). Any word containing one is Cantonese-only."""
+    path = os.path.join(HERE, '..', 'course', 'yuezi.yaml')
+    if not os.path.exists(path):
+        return set()
+    import yaml
+    y = yaml.safe_load(open(path, encoding='utf-8'))
+    out = set(y.get('more') or '')
+    for g in y.get('groups') or []:
+        if g.get('id') != 'borderline':
+            out |= {x['c'] for x in g.get('chars') or []}
+    return out
+
+
 def classify(con):
     """cognate: same (an ordinary Mandarin word), partial (Mandarin has the characters but CC-CEDICT marks a
-    Cantonese, dialect or literary sense: 係, 睇, 街市), different (Cantonese-only: not in CC-CEDICT, or every sense
-    is marked Cantonese: 佢, 嘢, 咗). mandarin_best: the characters themselves, or CC-CEDICT's 'Mandarin equivalent'."""
+    Cantonese, dialect or literary sense: 係, 睇, 街市), different (Cantonese-only: 佢, 嘢, 咗). mandarin_best: the
+    characters themselves, or CC-CEDICT's 'Mandarin equivalent'.
+
+    A word CC-CEDICT lists is judged by its senses: one that is not marked Cantonese -> same (or partial if some
+    sense is marked Cantonese/dialect/literary); only Cantonese-marked senses -> different.
+    A word CC-CEDICT does not list is not Cantonese for that reason alone (新移民 is just a Mandarin compound CC-CEDICT
+    lacks): it is cut into CC-CEDICT entries (fewest pieces, then fewest single characters) and judged by its pieces.
+      - a character only written Cantonese (course/yuezi.yaml: 佢 嘢 冇 啲…), a piece absent from CC-CEDICT or one
+        with only Cantonese senses -> different;
+      - up to 4 characters, every piece an ordinary Mandarin entry, at least one piece of 2+ characters, at most one
+        single character (新+移民), and neither CC-Canto nor words.hk lists the word -> same: a transparent Mandarin
+        compound;
+      - anything else (老豆 = 老+豆, 少少, 電單車, a Mandarin piece that is partial, a long phrase) cannot be told from
+        a Cantonese word built of Mandarin characters: different if CC-Canto or words.hk lists it, else partial."""
     senses = {}
     for t, e in con.execute('SELECT trad, english FROM cedict'):
         senses.setdefault(t, []).append(e or '')
+
+    def judge(es):
+        marked = [bool(CANT.search(e)) for e in es]
+        if all(marked):
+            return 'different'
+        if any(marked) or any(re.search(r'\((dialect|literary)\)', e) for e in es):
+            return 'partial'
+        return 'same'
+
+    var = {}                     # 爲 -> 為: CC-CEDICT's own 'variant of', single characters only
+    for t, es in senses.items():
+        if len(t) == 1:
+            for e in es:
+                m = VARIANT.search(e)
+                if m and len(m.group(1)) == 1 and m.group(1) in senses:
+                    var[t] = m.group(1)
+                    break
+    cls = {t: judge(es) for t, es in senses.items()}
+    lexicon = {r[0] for r in con.execute("SELECT trad FROM canto WHERE src='cccanto'")} if _has(con, 'canto') else set()
+    if _has(con, 'wordshk'):
+        lexicon |= {r[0] for r in con.execute('SELECT hanzi FROM wordshk')}
+    cant = cantonese_chars()
+
+    def segment(w):
+        """Cut w into CC-CEDICT entries: fewest pieces, then fewest single characters. None if impossible."""
+        best = [None] * (len(w) + 1)
+        best[0] = (0, 0, [])
+        for i in range(1, len(w) + 1):
+            for j in range(max(0, i - 8), i):
+                if best[j] is None or (i - j > 1 and w[j:i] not in cls):
+                    continue
+                cost = (best[j][0] + 1, best[j][1] + (i - j == 1))
+                if best[i] is None or cost < best[i][:2]:
+                    best[i] = cost + (best[j][2] + [w[j:i]],)
+        return best[-1][2] if best[-1] else None
+
+    def piece(p):
+        k = cls.get(p)
+        return k if k else cls.get(var.get(p, ''))      # a single character CC-CEDICT knows as a variant
+
     upd = []
     for (h,) in con.execute('SELECT DISTINCT hanzi FROM entry').fetchall():
-        es = senses.get(h)
-        if not es:
-            upd.append(('different', None, h))
+        key = h if h in senses else ''.join(var.get(c, c) for c in h)     # 因爲 -> 因為
+        es = senses.get(key)
+        if es:
+            k = cls[key]
+            eq = next((m.group(1) for e in es for m in [EQUIV.search(e)] if m), None)
+            upd.append((k, eq if k == 'different' else h, h))
             continue
-        marked = [bool(CANT.search(e)) for e in es]
-        eq = next((m.group(1) for e in es for m in [EQUIV.search(e)] if m), None)
-        if all(marked):
-            upd.append(('different', eq, h))
-        elif any(marked) or any(re.search(r'\((dialect|literary)\)', e) for e in es):
-            upd.append(('partial', h, h))
+        pieces = segment(key)
+        ks = [piece(p) for p in pieces] if pieces else [None]
+        if any(c in cant for c in h) or None in ks or 'different' in ks:
+            k = 'different'
+        elif (h not in lexicon and len(h) <= 4 and all(x == 'same' for x in ks)
+              and any(len(p) > 1 for p in pieces) and sum(len(p) == 1 for p in pieces) <= 1):
+            k = 'same'
         else:
-            upd.append(('same', h, h))
+            k = 'different' if h in lexicon else 'partial'
+        upd.append((k, h if k != 'different' else None, h))
     con.executemany('UPDATE entry SET cognate=?, mandarin_best=? WHERE hanzi=?', upd)
+
+
+def _has(con, table):
+    return con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone() is not None
 
 
 POSWORD = re.compile(r'^\((noun|verb|adjective|adverb|adj\.|adv\.|pronoun|particle|measure word|classifier|'
@@ -199,9 +278,10 @@ def main(raw, out):
                          '; '.join(e.get('english') or e.get('definitions') or [])
                          if isinstance(e.get('english') or e.get('definitions'), list) else (e.get('english') or '')))
         con.executemany('INSERT INTO cedict VALUES (?,?,?,?)', crow)
-        classify(con)
 
     canto_layer(con, raw)
+    if os.path.exists(ced):
+        classify(con)
 
     # rank: by frequency, one rank per characters (homographs share it)
     ranked = con.execute("""SELECT hanzi, MAX(freq) f FROM entry WHERE freq IS NOT NULL AND kind='word' OR
