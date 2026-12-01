@@ -100,6 +100,15 @@ def lookup(seg, k):
         if share is not None:
             card['share'] = share
     else:
+        # a reading the lesson changed (年 nin2 for nin4, 嘩 waa3...) has no row of its own, but the cognate class belongs
+        # to the characters, not the reading: without it the word was never marked Cantonese-only / false friend
+        alt = con.execute('SELECT cognate, mandarin_best FROM entry WHERE hanzi=? AND cognate IS NOT NULL LIMIT 1',
+                          (seg,)).fetchone()
+        if alt:
+            card['cognate'] = alt[0]
+            if alt[1]:
+                card['mandarin'] = [alt[1]]
+                card['mand'] = [mandarin_gloss(alt[1])]
         syls = k.split('-')
         chars = UNIT_RE.findall(seg)
         card['parts'] = [lookup(c, s) for c, s in zip(chars, syls)] if len(syls) > 1 and len(chars) == len(syls) else []
