@@ -40,9 +40,13 @@ EQUIV = re.compile(r'Mandarin equivalent: ([^|\]\[)]+)')
 VARIANT = re.compile(r"(?:old |ancient |Taiwan |Japanese |archaic )?variant of ([^\s|\[,;]+)")
 
 
+# Characters Mandarin writes too but that, in a word CC-CEDICT lacks, usually mean the Cantonese thing (呢 this, 哩, 靚, 估, 邊 which, 鐘 hour, 好 very), and pronouns/aspect markers that make a phrase, not a word (你阿哥, 我掛住)
+LEANING = set('哩靚估邊鐘好我你阿住掛')
+
+
 def cantonese_chars():
-    """Characters that only written Cantonese uses: course/yuezi.yaml (its groups except the borderline one, which
-    holds characters Mandarin writes too, and `more:`). Any word containing one is Cantonese-only."""
+    """Characters of written Cantonese: course/yuezi.yaml (all its groups, the borderline one with 係 食 呢 晒 included,
+    and `more:`). A word CC-CEDICT lacks that contains one is never 'same'."""
     path = os.path.join(HERE, '..', 'course', 'yuezi.yaml')
     if not os.path.exists(path):
         return set()
@@ -50,8 +54,7 @@ def cantonese_chars():
     y = yaml.safe_load(open(path, encoding='utf-8'))
     out = set(y.get('more') or '')
     for g in y.get('groups') or []:
-        if g.get('id') != 'borderline':
-            out |= {x['c'] for x in g.get('chars') or []}
+        out |= {x['c'] for x in g.get('chars') or []}      # the borderline group too: 係 食 呢 晒…
     return out
 
 
@@ -63,14 +66,14 @@ def classify(con):
     A word CC-CEDICT lists is judged by its senses: one that is not marked Cantonese -> same (or partial if some
     sense is marked Cantonese/dialect/literary); only Cantonese-marked senses -> different.
     A word CC-CEDICT does not list is not Cantonese for that reason alone (新移民 is just a Mandarin compound CC-CEDICT
-    lacks): it is cut into CC-CEDICT entries (fewest pieces, then fewest single characters) and judged by its pieces.
-      - a character only written Cantonese (course/yuezi.yaml: 佢 嘢 冇 啲…), a piece absent from CC-CEDICT or one
-        with only Cantonese senses -> different;
-      - up to 4 characters, every piece an ordinary Mandarin entry, at least one piece of 2+ characters, at most one
-        single character (新+移民), and neither CC-Canto nor words.hk lists the word -> same: a transparent Mandarin
-        compound;
-      - anything else (老豆 = 老+豆, 少少, 電單車, a Mandarin piece that is partial, a long phrase) cannot be told from
-        a Cantonese word built of Mandarin characters: different if CC-Canto or words.hk lists it, else partial."""
+    lacks): characters are first normalised through CC-CEDICT's own "variant of" (爲 -> 為), then the word is cut into
+    CC-CEDICT entries (fewest pieces, then fewest single characters).
+      - same only for a clean compound: up to 4 characters, every piece an ordinary Mandarin entry (any non-Cantonese
+        sense, so a partial piece counts), at least one piece of 2+ characters, at most one single character
+        (新+移民), no doubled character (大大聲), no Cantonese character (yuezi.yaml, including its borderline group; 哩 靚 估) and not listed by
+        CC-Canto or words.hk;
+      - everything else stays different, as before (老豆 = 老+豆, 少少, 電單車, 佢, a piece CC-CEDICT lacks): it cannot
+        be told from a Cantonese word built of Mandarin characters. partial comes only from CC-CEDICT's own senses."""
     senses = {}
     for t, e in con.execute('SELECT trad, english FROM cedict'):
         senses.setdefault(t, []).append(e or '')
@@ -83,19 +86,24 @@ def classify(con):
             return 'partial'
         return 'same'
 
-    var = {}                     # 爲 -> 為: CC-CEDICT's own 'variant of', single characters only
+    var = {}                     # 爲 -> 為, 溼 -> 濕: single characters CC-CEDICT gives only as a variant of another
+    for t, es in senses.items():
+        if len(t) == 1:
+            ms = [VARIANT.search(e) for e in es]
+            if ms and all(ms) and len(ms[0].group(1)) == 1 and ms[0].group(1) in senses:
+                var[t] = ms[0].group(1)
+    rvar = {}                    # 臺 <- 台: the character CC-CEDICT lists is the one other spellings are variants of
     for t, es in senses.items():
         if len(t) == 1:
             for e in es:
                 m = VARIANT.search(e)
-                if m and len(m.group(1)) == 1 and m.group(1) in senses:
-                    var[t] = m.group(1)
-                    break
+                if m and len(m.group(1)) == 1 and t not in var and m.group(1) not in var:
+                    rvar.setdefault(m.group(1), t)
     cls = {t: judge(es) for t, es in senses.items()}
     lexicon = {r[0] for r in con.execute("SELECT trad FROM canto WHERE src='cccanto'")} if _has(con, 'canto') else set()
     if _has(con, 'wordshk'):
         lexicon |= {r[0] for r in con.execute('SELECT hanzi FROM wordshk')}
-    cant = cantonese_chars()
+    cant = cantonese_chars() | LEANING
 
     def segment(w):
         """Cut w into CC-CEDICT entries: fewest pieces, then fewest single characters. None if impossible."""
@@ -110,13 +118,12 @@ def classify(con):
                     best[i] = cost + (best[j][2] + [w[j:i]],)
         return best[-1][2] if best[-1] else None
 
-    def piece(p):
-        k = cls.get(p)
-        return k if k else cls.get(var.get(p, ''))      # a single character CC-CEDICT knows as a variant
-
     upd = []
     for (h,) in con.execute('SELECT DISTINCT hanzi FROM entry').fetchall():
         key = h if h in senses else ''.join(var.get(c, c) for c in h)     # 因爲 -> 因為
+        if key not in senses:                                              # 後臺 -> 後台
+            alt = ''.join(rvar.get(c, c) for c in key)
+            key = alt if alt in senses else key
         es = senses.get(key)
         if es:
             k = cls[key]
@@ -124,15 +131,14 @@ def classify(con):
             upd.append((k, eq if k == 'different' else h, h))
             continue
         pieces = segment(key)
-        ks = [piece(p) for p in pieces] if pieces else [None]
-        if any(c in cant for c in h) or None in ks or 'different' in ks:
-            k = 'different'
-        elif (h not in lexicon and len(h) <= 4 and all(x == 'same' for x in ks)
-              and any(len(p) > 1 for p in pieces) and sum(len(p) == 1 for p in pieces) <= 1):
-            k = 'same'
+        # a piece with any non-Cantonese sense (same or partial) is an ordinary Mandarin entry
+        ok = pieces is not None and all(cls.get(p, 'different') != 'different' for p in pieces)
+        if (ok and len(h) <= 4 and h not in lexicon and not any(c in cant for c in h)
+                and not any(x == y for x, y in zip(h, h[1:]))
+                and any(len(p) > 1 for p in pieces) and sum(len(p) == 1 for p in pieces) <= 1):
+            upd.append(('same', h, h))
         else:
-            k = 'different' if h in lexicon else 'partial'
-        upd.append((k, h if k != 'different' else None, h))
+            upd.append(('different', None, h))       # as before: not told apart from a Cantonese word
     con.executemany('UPDATE entry SET cognate=?, mandarin_best=? WHERE hanzi=?', upd)
 
 
