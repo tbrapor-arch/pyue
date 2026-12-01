@@ -213,7 +213,8 @@ ruby.tok.var rt .rw, span.tok.var { text-decoration: underline dotted var(--cora
 .seg button[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
 .toggle { display: inline-flex; align-items: center; gap: .4rem; font-size: .85rem; font-weight: 600; color: var(--sub); }
 .toggle input { accent-color: var(--brand); width: 1.05rem; height: 1.05rem; }
-.legend { display: flex; gap: .8rem; font-size: .78rem; color: var(--sub); flex-wrap: wrap; }
+.legend { display: none; gap: .8rem; font-size: .78rem; color: var(--sub); flex-wrap: wrap; }
+.cog-ul .legend { display: flex; }
 .legend .k-to { border-bottom: 2.5px solid var(--brand); }
 .legend .k-ff { border-bottom: 2.5px dotted var(--coral); }
 .setting { color: var(--sub); }
@@ -232,8 +233,9 @@ ruby.tok rt { font-family: var(--f-rom); font-size: .48em; font-weight: 600; col
 .mode-han ruby.tok rt { display: none; }
 span.tok { cursor: pointer; border-radius: 4px; }
 .tok:hover, .tok.sel { background: var(--brand-soft); }
-.tok.c-to { text-decoration: underline solid var(--brand) 2.5px; text-underline-offset: .3em; }
-.tok.c-ff { text-decoration: underline dotted var(--coral) 2.5px; text-underline-offset: .3em; }
+/* underlines for Cantonese-only words and false friends: off unless Settings > Look turns on html.cog-ul */
+.cog-ul .tok.c-to { text-decoration: underline solid var(--brand) 2.5px; text-underline-offset: .3em; }
+.cog-ul .tok.c-ff { text-decoration: underline dotted var(--coral) 2.5px; text-underline-offset: .3em; }
 .punct { color: var(--sub); }
 .under { display: flex; gap: .4rem .8rem; flex-wrap: wrap; align-items: center; }
 .under.recap { margin: .6rem 0 0; }
@@ -563,10 +565,11 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('pyue:' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('pyue:' + k, JSON.stringify(v)); } catch {} if (SYNC_KEYS.has(k) && typeof Sync !== 'undefined') Sync.soon(); }
 };
-const prefs = Object.assign({ mode: 'both', spoken: false, en: false, skin: 'notebook', accent: 'std', pick: {} }, store.get('prefs', {}));
+const prefs = Object.assign({ mode: 'both', spoken: false, en: false, skin: 'notebook', accent: 'std', cogUl: false, pick: {} }, store.get('prefs', {}));
 prefs.pick = prefs.pick || {};
 function applySkin() {
   const r = document.documentElement; if (prefs.skin === 'rose') r.dataset.skin = 'rose'; else delete r.dataset.skin; if (prefs.night) r.dataset.night = ''; else delete r.dataset.night;
+  r.classList.toggle('cog-ul', prefs.cogUl === true);
   // installed app: the phone's status bar takes the page colour
   const tc = document.querySelector('meta[name=theme-color]'); if (tc) tc.content = getComputedStyle(r).getPropertyValue('--bg').trim() || '#FCFCF8';
 }
@@ -662,7 +665,6 @@ function streak() { let n = 0; const d = new Date(); if (!studyDays.has(ymd(d)))
 
 const COG = {
   'same': ['p-same', 'Same as Mandarin', ''],
-  'same-chars-diff-use': ['p-ff', 'False friend', 'c-ff'],
   'different': ['p-to', 'Cantonese only', 'c-to'],
   'partial': ['p-ff', 'Used differently in Mandarin', 'c-ff'],
 };
@@ -1868,6 +1870,7 @@ function showSettings() {
     <div class="card raised setgrid">
       <span class="lab">Look</span>${opt('skin', prefs.skin, [['notebook', 'Notebook'], ['rose', 'Rose']])}
       <span class="lab">Night mode</span>${opt('night', prefs.night ? 'on' : 'off', [['off', 'Off'], ['on', 'On']])}
+      <span class="lab">Underline dialect-only words &amp; false friends</span>${opt('cogUl', prefs.cogUl ? 'on' : 'off', [['off', 'Off'], ['on', 'On']])}
     </div>
     ${HOSTED && !STANDALONE ? `<h2><span class="han">安裝</span> Install the app</h2>
     <div class="card"><span>Put pyue on your home screen: it opens full screen like an app, without the browser bars, and works offline.</span>
@@ -1917,7 +1920,7 @@ function showSettings() {
   };
   $$('[data-set]', m).forEach(b => b.onclick = () => {
     const k = b.dataset.set, v = b.dataset.val;
-    if (k === 'night') prefs.night = v === 'on'; else if (k === 'autoplay') prefs.autoplay = v === 'on'; else prefs[k] = v;
+    if (k === 'night') prefs.night = v === 'on'; else if (k === 'cogUl') prefs.cogUl = v === 'on'; else if (k === 'autoplay') prefs.autoplay = v === 'on'; else prefs[k] = v;
     store.set('prefs', prefs); applySkin(); showSettings();
   });
 }
