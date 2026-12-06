@@ -104,6 +104,12 @@ h2 .han { font-weight: 900; }
 .setgrid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .8rem 1rem; align-items: center; }
 .setgrid .lab { font-family: var(--f-ui); font-weight: 700; font-size: .9rem; }
 .setgrid .seg { justify-self: start; }
+@media (max-width: 640px) {
+  .setgrid { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+  .setgrid .lab { margin-top: .6rem; }
+  .setgrid .lab:first-child { margin-top: 0; }
+  .setgrid .seg { max-width: 100%; }
+}
 /* word card: places table folded */
 .around summary { cursor: pointer; font-family: var(--f-ui); font-size: .72rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--sub); padding-block: .2rem; }
 /* Mandarin equivalents */
