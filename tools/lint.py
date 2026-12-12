@@ -125,10 +125,17 @@ def main():
                                    + glob.glob(os.path.join(ROOT, 'course/themes/*.yaml')))
     _, pairs = load_db()
     errors = 0
+    readings = {}
     for f in files:
         for level, where, msg in lint_file(f, pairs):
+            if level == 'W' and msg.endswith('not a reading listed for it') and not sys.argv[1:]:
+                readings.setdefault(msg, []).append(where)
+                continue
             print(f'{level} {where}: {msg}')
             errors += level == 'E'
+    # File-specific runs keep all locations for editing a single lesson.
+    for msg, locations in sorted(readings.items(), key=lambda item: -len(item[1])):
+        print(f'W {msg} ({len(locations)} occurrences, first at {locations[0]})')
     print(f'{len(files)} files, {errors} errors')
     sys.exit(1 if errors else 0)
 

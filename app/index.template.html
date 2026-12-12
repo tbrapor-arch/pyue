@@ -915,7 +915,7 @@ function showLessons() {
       <div class="nc-main"><span class="nc-n">${lnum(next.id)}</span><span class="nc-t"><span class="han">${esc(next.title.hanji)}</span><span class="rom sub">${esc(next.title.tailo)} · ${esc(next.title.en)}</span></span>
         <button class="btn" data-go="lesson-${next.id}">${last === next.id ? 'Resume' : 'Start'} →</button></div></div>`
       : `<div class="card raised"><span class="eyebrow">All written lessons are done</span><span>New lessons will appear here as they are written.</span></div>`}
-    ${wv ? `<div class="card wave"><span class="eyebrow">${wv.review ? 'Review · second wave' : 'Second wave'}</span>
+    ${wv ? `<div class="card wave"><span class="eyebrow">${wv.extra ? 'Optional · finish the second wave' : wv.review ? 'Review · second wave' : 'Second wave'}</span>
       <div class="nc-main"><span class="nc-n">${lnum(wv.id)}</span><span class="nc-t"><span class="han">${esc(wv.title.hanji)}</span><span class="sub">Read the English, say it in Cantonese, then check.</span></span>
         <button class="btn line" data-go="wave-${wv.id}">Do it →</button></div></div>` : ''}
     <button class="item" data-go="lesson-0"><span class="no">0</span><span><span class="tt">讀粵拼</span><br><span class="ts">Reading Jyutping · start here</span></span><span class="chev">›</span></button>
@@ -931,11 +931,19 @@ function showLessons() {
 // second wave: the first lesson (reviews included: 49 = 7 x 7, so a review's wave is triggered by a review) whose wave
 // is not done and whose lesson N+49 is done
 function nextWave() {
-  for (const inPart of [l => !isP(l.id), l => isP(l.id)]) {
-    for (const l of DATA.lessons.filter(inPart)) { if (waveAt[l.id]) continue; if (done.has(l.id + waveOff(l.id)) && isP(l.id + waveOff(l.id)) === isP(l.id)) return l; break; }
+  const courses = [DATA.lessons.filter(l => !isP(l.id)), DATA.lessons.filter(l => isP(l.id))];
+  // Scheduled reviews take priority whenever another course is still in progress.
+  let extra = null;
+  for (const course of courses) {
+    const first = course.find(l => !waveAt[l.id]);
+    if (!first) continue;
+    const trigger = first.id + waveOff(first.id);
+    if (course.some(l => l.id === trigger) && done.has(trigger)) return { ...first, extra: false };
+    if (!extra && trigger > course[course.length - 1].id && course.every(l => done.has(l.id))) {
+      extra = { ...first, extra: true };
+    }
   }
-  return null;
-  return null;
+  return extra;
 }
 
 // ---------- shared: tokenised sentence
