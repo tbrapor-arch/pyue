@@ -20,10 +20,10 @@ def check(page):
     find("#findNotes").uncheck()
     find("#findDone").check()
     find("#findRows .empty").wait_for()
-    page.evaluate("done.add(1)")
+    page.evaluate("done.add(101)")
     find("#findDone").uncheck()
     find("#findDone").check()
-    assert page.evaluate("Array.from(document.querySelectorAll('#findRows [data-go]'), b => b.dataset.go).every(x => x === 'lesson-1')")
+    assert page.evaluate("Array.from(document.querySelectorAll('#findRows [data-go]'), b => b.dataset.go).every(x => x === 'lesson-101')")
     before = page.evaluate("JSON.stringify(localStorage)")
     find("#findQuiz").click()
     for i in range(10):
@@ -37,7 +37,7 @@ def check(page):
     find("#findStop").click()
     assert page.evaluate("JSON.stringify(localStorage)") == before
     find("#findRows [data-go]").first.click()
-    page.wait_for_url("**/#lesson-1")
+    page.wait_for_url("**/#lesson-101")
     page.go_back()
     find("#findDone").wait_for()
     assert find("#findDone").is_checked()
