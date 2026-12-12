@@ -566,7 +566,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const SYNC_KEYS = new Set(['doneAt', 'waveAt', 'deck', 'days', 'lists']);
+const SYNC_KEYS = new Set(['doneAt', 'waveAt', 'marks', 'deck', 'days', 'lists']);
 const store = {
   get(k, d) { try { const v = localStorage.getItem('pyue:' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('pyue:' + k, JSON.stringify(v)); } catch {} if (SYNC_KEYS.has(k) && typeof Sync !== 'undefined') Sync.soon(); }
@@ -590,7 +590,15 @@ if (HOSTED && 'serviceWorker' in navigator && location.protocol === 'https:') na
 const doneAt = store.get('doneAt', null) || Object.fromEntries(store.get('done', []).map(id => [id, '']));
 const waveAt = store.get('waveAt', {});
 const done = new Set(Object.keys(doneAt).map(Number));
-function saveDone() { store.set('doneAt', doneAt); store.set('done', [...done]); store.set('waveAt', waveAt); }
+// when each lesson / second wave was last marked done (+time) or undone (-time), as for the word lists: on a sync the
+// later change wins, so an Undo is not brought back by the copy on another device ('d<id>' lesson, 'w<id>' wave)
+const marks = store.get('marks', {});
+function setDone(id, on) {
+  if (on) { doneAt[id] = today(); done.add(id); } else { delete doneAt[id]; done.delete(id); }
+  marks['d' + id] = on ? Date.now() : -Date.now(); saveDone();
+}
+function setWave(id, on) { if (on) waveAt[id] = today(); else delete waveAt[id]; marks['w' + id] = on ? Date.now() : -Date.now(); saveDone(); }
+function saveDone() { store.set('doneAt', doneAt); store.set('done', [...done]); store.set('waveAt', waveAt); store.set('marks', marks); }
 let deck = store.get('deck', {});
 // ---------- vocabulary lists: the words the learner adds from a card go to the list of the page being read: one list
 // for all the lessons (and themes), one per podcast, per drama, per album, per book, one for the exam. Synced:
@@ -649,12 +657,22 @@ function mergeLists(o) {
     Object.entries(L.w || {}).forEach(([id, t]) => { if (Math.abs(t) > Math.abs(M.w[id] || 0)) M.w[id] = t; });
   });
 }
-function progressData() { return { app: 'tshehtu', v: 1, at: new Date().toISOString(), doneAt, waveAt, deck, lists, days: [...studyDays], last: store.get('last', null) }; }
+function progressData() { return { app: 'pyue', v: 2, at: new Date().toISOString(), doneAt, waveAt, marks, deck, lists, days: [...studyDays], last: store.get('last', null) }; }
 // merge another copy of the progress into this one: earliest finish dates, the most recently reviewed card wins
+// Old pyue exports used Taigi's identifier. Only migrate with Cantonese provenance.
+function legacyPyue(d) {
+  return d?.app === 'tshehtu' && d.v === 1 && !('marks' in d);
+}
 function mergeProgress(d) {
-  if (!d || d.app !== 'tshehtu') throw new Error('not a progress file');
+  if (!d || d.app !== 'pyue') throw new Error('not a progress file');
+  Object.entries(d.marks || {}).forEach(([k, t]) => { if (Math.abs(t) > Math.abs(marks[k] || 0)) marks[k] = t; });
   Object.entries(d.doneAt || {}).forEach(([k, v]) => { if (!(k in doneAt) || (v && (!doneAt[k] || v < doneAt[k]))) doneAt[k] = v; done.add(+k); });
   Object.entries(d.waveAt || {}).forEach(([k, v]) => { if (!(k in waveAt) || (v && v < waveAt[k])) waveAt[k] = v; });
+  Object.entries(marks).forEach(([k, t]) => {
+    if (t >= 0) return;
+    const id = k.slice(1);
+    if (k[0] === 'd') { delete doneAt[id]; done.delete(+id); } else if (k[0] === 'w') delete waveAt[id];
+  });
   Object.entries(d.deck || {}).forEach(([k, v]) => { const m = deck[k]; if (!m || (v.at || 0) > (m.at || 0) || (!v.at && !m.at && v.box > m.box)) deck[k] = v; });
   (d.days || []).forEach(x => studyDays.add(x));
   if (d.lists) mergeLists(d.lists);
@@ -1059,13 +1077,13 @@ function finishBlock(L) {
   wireGo(box);
   const mk = $('#mark', box), un = $('#undo', box);
   if (mk) mk.onclick = () => {
-    if (WAVE) { waveAt[L.id] = today(); saveDone(); studied(); toast('Second wave marked as done'); return finishBlock(L); }
-    doneAt[L.id] = today(); done.add(L.id); saveDone(); studied();
+    if (WAVE) { setWave(L.id, true); studied(); toast('Second wave marked as done'); return finishBlock(L); }
+    setDone(L.id, true); studied();
     toast('Lesson marked as done'); renderTabs('lessons'); finishBlock(L);
   };
   if (un) un.onclick = () => {
-    if (WAVE) delete waveAt[L.id]; else { delete doneAt[L.id]; done.delete(L.id); }
-    saveDone(); toast('Undone'); finishBlock(L);
+    if (WAVE) setWave(L.id, false); else setDone(L.id, false);
+    toast('Undone'); finishBlock(L);
   };
 }
 async function copyText(txt, btn, okMsg) {
@@ -1920,7 +1938,15 @@ function showSettings() {
   $('#imp-file', m).onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
-      mergeProgress(JSON.parse(await f.text()));
+      const data = JSON.parse(await f.text());
+      if (legacyPyue(data) && /^pyue-progress-.*[.]json$/i.test(f.name)) {
+        if (!confirm('This older backup has a shared identifier. Confirm it came from Cantonese (pyue) before importing.')) {
+          e.target.value = '';
+          return;
+        }
+        data.app = 'pyue';
+      }
+      mergeProgress(data);
       toast('Progress loaded'); showSettings();
     } catch (err) { toast('Could not read this file'); }
   };
@@ -2047,7 +2073,12 @@ const Sync = {
     const f = g.files[this.FILE];
     let text = f && f.content;
     if (f && f.truncated) text = await (await fetch(f.raw_url)).text();
-    if (text) mergeProgress(JSON.parse(text));
+    if (text) {
+      // The sync file is always the application-specific pyue-progress.json.
+      const data = JSON.parse(text);
+      if (legacyPyue(data)) data.app = 'pyue';
+      mergeProgress(data);
+    }
   },
   async push() {
     await this.api('/gists/' + await this.findOrCreate(), { method: 'PATCH', body: JSON.stringify({ files: { [this.FILE]: { content: JSON.stringify(progressData()) } } }) });

@@ -18,8 +18,15 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then(r => { const copy = r.clone(); caches.open(SHELL).then(c => c.put('./', copy)); return r; })
-      .catch(() => caches.match('./')));
+    const root = new URL('./', self.registration.scope).pathname;
+    const app = url.origin === location.origin && (url.pathname === root || url.pathname === root + 'index.html');
+    e.respondWith(fetch(req).then(response => {
+      if (app && response.ok) {
+        const copy = response.clone();
+        e.waitUntil(caches.open(SHELL).then(cache => cache.put('./', copy)));
+      }
+      return response;
+    }).catch(() => caches.match('./')));
     return;
   }
   // 粵字's side file (yuezi-more.json?v=content hash), fetched by the page the first time 粵字 is opened: kept with
