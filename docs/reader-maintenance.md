@@ -18,3 +18,16 @@ python tools/personal_study_smoke.py app/dist/index.html
 The tests use disposable browser contexts. They cover search and recall, list removal, backup restoration, storage failure reporting and the absence of the weekly dashboard. Also test the published HTML with the same commands and the downloaded page path.
 
 In GitHub Pages settings select GitHub Actions as the source. Check that the release commit has only one Pages publisher. If the repository README appears, inspect the Pages source before retrying.
+
+## Course loading and search
+
+The canonical modules are in `tbrapor-arch/tsehtu/app/src`. Copy the same files to the other readers when upgrading. The 1.0 release hashes are listed below.
+
+| File | SHA-256 |
+| --- | --- |
+| reader-data.js | f67ce25c9a908087d7106181ef764688e9a0a14d2b6a5a873426e84a59e6cf04 |
+| course-search.js | 0a691462fe52efdbc4ca59728d01785de6e800e50f71cee4aa950ad965ad60c3 |
+
+The builder embeds two inert JSON blocks in the same HTML and escapes less-than signs. Keep the dictionary in `reader-lexicon` and the rest of the course in `app-data`. Use `DATA.dict` as before. The first access parses the dictionary, discards its temporary DOM block and retains the mutable object. This defers processing, while the initial download still includes all entries. A direct lesson link, an active deck or private content may need the dictionary immediately.
+
+Keep language policy in `courseLanguage()` beside the lesson renderer. This adapter supplies the lesson label, readings, searchable fields, sentence markup and playback. The common module handles filters, note references, pagination, links and practice. Check title readings in all three spelling modes when changing the Shanghainese home page. Its full text index is created on the first dictionary search.
