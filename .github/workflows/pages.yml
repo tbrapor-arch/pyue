@@ -55,6 +55,15 @@ jobs:
       - name: Site (installable app, icon, full screen, offline)
         run: python3 tools/site.py _site
 
+      - name: Test the built reader before publishing
+        run: |
+          python -m venv "$RUNNER_TEMP/reader-tests"
+          source "$RUNNER_TEMP/reader-tests/bin/activate"
+          pip install playwright==1.51.0
+          export CHROME="$(command -v google-chrome)"
+          python tools/course_search_smoke.py _site/index.html
+          python tools/personal_study_smoke.py _site/index.html
+
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: _site

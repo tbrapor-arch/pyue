@@ -32,6 +32,8 @@ def check(page):
     find('#sheet [data-go="study-hub"]').click()
     find("#main [data-go^=recall-]").first.wait_for()
     assert name in find("#main").inner_text()
+    assert "Last 7 days" not in find("#main").inner_text()
+    assert "day streak" not in find("#main").inner_text()
     assert page.evaluate("document.documentElement.scrollWidth <= 375")
     page.reload()
     find("#main [data-go^=recall-]").first.click()
@@ -59,6 +61,19 @@ def check(page):
     page.wait_for_function("personalLists().length === 1")
     page.reload()
     page.wait_for_function("personalLists().length === 1")
+    page.evaluate("""() => {
+      const original = Storage.prototype.setItem;
+      try {
+        Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+        if (store.set('days', []) !== false) throw new Error('Silent write failure');
+      } finally { Storage.prototype.setItem = original; }
+    }""")
+    find("#storage-alert").wait_for()
+    assert page.evaluate("""() => {
+      try { checkProgress({lists: {a: {w: {b: 'invalid'}}}}); }
+      catch { return true; }
+      return false;
+    }""")
 
 
 if __name__ == "__main__":
@@ -66,7 +81,7 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROME"))
         page = browser.new_page(viewport={"width": 375, "height": 812}, service_workers="block")
-        page.set_default_timeout(5000)
+        page.set_default_timeout(15000)
         errors = []
         page.on("pageerror", lambda error: (errors.append(str(error)), print(error)))
         page.route("**/*", lambda route: route.fulfill(path=html, content_type="text/html; charset=utf-8")

@@ -567,10 +567,8 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const SYNC_KEYS = new Set(['doneAt', 'waveAt', 'marks', 'deck', 'days', 'lists']);
-const store = {
-  get(k, d) { try { const v = localStorage.getItem('pyue:' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('pyue:' + k, JSON.stringify(v)); } catch {} if (SYNC_KEYS.has(k) && typeof Sync !== 'undefined') Sync.soon(); }
-};
+/*__SINITIC_CORE__*/
+const store = progressStore('pyue:', k => { if (SYNC_KEYS.has(k) && typeof Sync !== 'undefined') Sync.soon(); });
 const prefs = Object.assign({ mode: 'both', spoken: false, en: false, skin: 'notebook', accent: 'std', cogUl: false, pick: {} }, store.get('prefs', {}));
 prefs.pick = prefs.pick || {};
 function applySkin() {
@@ -665,6 +663,7 @@ function legacyPyue(d) {
   return d?.app === 'tshehtu' && d.v === 1 && !('marks' in d);
 }
 function mergeProgress(d) {
+  checkProgress(d);
   if (!d || d.app !== 'pyue') throw new Error('not a progress file');
   Object.entries(d.marks || {}).forEach(([k, t]) => { if (Math.abs(t) > Math.abs(marks[k] || 0)) marks[k] = t; });
   Object.entries(d.doneAt || {}).forEach(([k, v]) => { if (!(k in doneAt) || (v && (!doneAt[k] || v < doneAt[k]))) doneAt[k] = v; done.add(+k); });
@@ -686,7 +685,6 @@ const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')
 const today = () => ymd(new Date());
 const fmtDate = s => { if (!s) return ''; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
 function studied() { studyDays.add(today()); store.set('days', [...studyDays]); }
-function streak() { let n = 0; const d = new Date(); if (!studyDays.has(ymd(d))) d.setDate(d.getDate() - 1); while (studyDays.has(ymd(d))) { n++; d.setDate(d.getDate() - 1); } return n; }
 
 const COG = {
   'same': ['p-same', 'Same as Mandarin', ''],
@@ -894,84 +892,15 @@ function partTwo(byId, next) {
       <span class="sub" style="font-size:.85rem">${pdone} done · ${written} of ${PTOTAL} written</span></section>
     <div class="lgrid pgrid">${ids.map(tile).join('')}</div>`;
 }
-// Course course-find use the same token renderer and word sheets as a lesson.
-// Keep the search in the fragment so Back restores it without writing study data.
-// Named lists use stable keys so renames and per-word removals survive a progress merge.
-function personalLists() {
-  return Object.keys(lists).filter(k => k.startsWith('custom:') && listIds(k).length)
-    .sort((a, b) => listTitle(a).localeCompare(listTitle(b)));
-}
-function listPicker(sheet, id) {
-  if (!id || !DATA.dict[id]) return;
-  const panel = document.createElement('details');
-  panel.style.cssText = 'margin-block:1rem;overflow-wrap:anywhere';
-  sheet.appendChild(panel);
-  function paint() {
-    const keys = personalLists();
-    const count = keys.filter(k => inList(k, id)).length;
-    panel.innerHTML = `<summary class="linkish" style="cursor:pointer">Personal lists · ${count}</summary>
-      <div class="col" style="padding-block:.75rem">
-      ${keys.map((k, i) => `<label><input type="checkbox" data-personal="${i}" ${inList(k,id) ? 'checked' : ''}> ${esc(listTitle(k))}</label>`).join('')}
-      <form class="row"><input aria-label="New list name" placeholder="New list name" required maxlength="60"
-        style="flex:1;min-width:7rem;font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:.5rem;padding:.55rem">
-        <button class="btn small" type="submit">Create &amp; add</button></form>
-      <button class="btn small line" data-go="study-hub">View personal lists</button></div>`;
-    $$('[data-personal]', panel).forEach(box => box.onchange = () => {
-      const key = keys[+box.dataset.personal];
-      listSet(key, [id], box.checked);
-      if (location.hash === '#list-' + encodeURIComponent(key)) {
-        closeSheet();
-        showList(key);
-        return;
-      }
-      paint();
-    });
-    $('form', panel).onsubmit = ev => {
-      ev.preventDefault();
-      const name = $('form input', panel).value.trim();
-      if (!name) return;
-      let key = keys.find(k => listTitle(k).toLowerCase() === name.toLowerCase());
-      if (!key) {
-        key = 'custom:' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-        lists[key] = { nm: name, nmAt: Date.now(), w: {} };
-      }
-      listSet(key, [id], true);
-      paint();
-      toast('Saved to ' + name);
-    };
-    $('[data-go]', panel).onclick = () => { closeSheet(); go('study-hub'); };
-  }
-  paint();
-}
-
+function recallFields(c) { return [c.hanji, c.tailo || c.tkey, c.gloss || (c.mandarin || []).join('、')]; }
 function showStudyHub() {
   renderTabs('review');
-  const main = $('#main'), keys = personalLists(), lessons = DATA.lessons;
-  const week = Array.from({ length: 7 }, (_, i) => {
-    const day = new Date();
-    day.setDate(day.getDate() - 6 + i);
-    return ymd(day);
-  });
-  const completed = lessons.filter(l => done.has(l.id)).length;
-  const waves = lessons.filter(l => Object.hasOwn(waveAt, l.id)).length;
-  const recent = field => lessons.filter(l => week.includes(field[l.id])).length;
+  const main = $('#main'), keys = personalLists();
   const totalWords = new Set(keys.flatMap(listIds)).size;
   main.innerHTML = `<div class="col" style="overflow-wrap:anywhere">
-    <div class="lbar"><button class="icon" data-go="lessons" aria-label="Back to lessons">←</button><span class="where">My study</span></div>
-    <div class="card raised">
-      <span class="eyebrow">Last 7 days</span>
-      <div class="stat"><b>${week.filter(day => studyDays.has(day)).length}/7</b> active days</div>
-      <span>${recent(doneAt)} lessons completed · ${recent(waveAt)} second-wave reviews</span>
-      <div class="row" style="justify-content:space-between">${week.map(day => `<span aria-label="${day} ${studyDays.has(day) ? 'active' : 'inactive'}" style="text-align:center">${studyDays.has(day) ? '●' : '○'}<br><small>${day.slice(-2)}</small></span>`).join('')}</div>
-      <span class="sub">${streak()}-day streak · ${studyDays.size} active days overall</span>
-    </div>
-    <div class="card">
-      <span class="eyebrow">Course progress</span>
-      <b>${completed} / ${lessons.length} lessons · ${waves} second-wave reviews</b>
-      <div class="bar"><i style="width:${100 * completed / lessons.length}%"></i></div>
-      <div class="row"><button class="btn small line" data-go="course-find?grammar=1">Grammar notes</button>
-      ${completed ? '<button class="btn small line" data-go="course-find?done=1">Review completed lessons</button>' : ''}</div>
-    </div>
+    <div class="lbar"><button class="icon" data-go="lessons" aria-label="Back to lessons">←</button><span class="where">Vocabulary</span></div>
+    <div class="row"><button class="btn small line" data-go="course-find?grammar=1">Grammar notes</button>
+      ${done.size ? '<button class="btn small line" data-go="course-find?done=1">Review completed lessons</button>' : ''}</div>
     <h2>Personal lists · ${totalWords} words</h2>
     ${keys.map(k => `<div class="card"><b>${esc(listTitle(k))}</b>
       <div class="row"><button class="btn small line" data-go="list-${encodeURIComponent(k)}">View ${listIds(k).length} words</button>
@@ -980,49 +909,6 @@ function showStudyHub() {
     <button class="btn line" data-go="lists">All word lists</button>
   </div>`;
   wireGo(main);
-}
-
-// An unscheduled drill leaves regular card due dates alone.
-function showRecall(k) {
-  renderTabs('review');
-  const main = $('#main');
-  const ids = listIds(k).filter(id => DATA.dict[id]);
-  if (!ids.length) return showStudyHub();
-  for (let i = ids.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-  }
-  function round(batch) {
-    let i = 0;
-    const missed = [];
-    function render(reveal) {
-      const c = DATA.dict[batch[i]];
-      const [han, reading, meaning] = c ? [c.hanji, c.tailo || c.tkey, c.gloss || (c.mandarin || []).join('、')] : [];
-      main.innerHTML = `<div class="col" style="overflow-wrap:anywhere">
-        <div class="lbar"><button class="icon" data-go="list-${encodeURIComponent(k)}" aria-label="Back to list">←</button><span class="where">${esc(listTitle(k))}</span></div>
-        ${c ? `<div class="card raised">
-          <span class="eyebrow">Say the reading and meaning · ${i + 1} / ${batch.length}</span>
-          <h1 class="han">${esc(han)}</h1>
-          ${reveal ? `<span class="rom">${esc(reading)}</span><div>${esc(meaning)}</div>
-          <div class="row"><button id="wordMiss" class="btn line">Again</button><button id="wordOK" class="btn">Got it</button></div>`
-          : '<button class="btn" id="wordShow">Show answer</button>'}
-        </div>` : `<div class="card"><h2>${i - missed.length} / ${i} recalled</h2>
-          ${missed.length ? '<button class="btn" id="wordRetry">Retry missed words</button>' : ''}
-          <button class="btn line" data-go="recall-${encodeURIComponent(k)}">New round</button></div>`}
-        <span class="sub">Up to 20 words per round. Your review schedule stays unchanged.</span></div>`;
-      wireGo(main);
-      if (!c) {
-        if (missed.length) $('#wordRetry').onclick = () => round(missed);
-      } else if (!reveal) $('#wordShow').onclick = () => render(true);
-      else {
-        const gradeWord = ok => { if (!ok) missed.push(batch[i]); studied(); i++; render(false); };
-        $('#wordMiss').onclick = () => gradeWord(false);
-        $('#wordOK').onclick = () => gradeWord(true);
-      }
-    }
-    render(false);
-  }
-  round(ids.slice(0, 20));
 }
 
 function showExamples(hash) {
@@ -1169,7 +1055,7 @@ function showLessons() {
     const st = done.has(n) ? 'done' : (next && next.id === n ? 'next' : '');
     return `<button class="lt ${st} ${rev ? 'rev' : ''}" data-go="lesson-${n}" data-n="${n}" aria-label="Lesson ${n}: ${esc(l.title.en)}${done.has(n) ? ', done' : ''}${waveAt[n] ? ', second wave done' : ''}"><span class="ln">${done.has(n) ? '✓ ' : ''}${n}</span><span class="lh">${esc(l.title.hanji)}</span>${waveAt[n] ? '<span class="w2" aria-hidden="true">2</span>' : ''}</button>`;
   };
-  const last = store.get('last', null), wv = nextWave(), dt = Object.values(doneAt).filter(d => d === today()).length, st = streak();
+  const last = store.get('last', null), wv = nextWave();
   const journal = Object.entries(doneAt).map(([n, d]) => [d, +n, 'lesson']).concat(Object.entries(waveAt).map(([n, d]) => [d, +n, 'wave']))
     .filter(x => x[0]).sort((a, b) => b[0].localeCompare(a[0]) || b[1] - a[1]);
   // the 100 lessons only: lesson 0 (reading Jyutping) and 進修 have their own counts
@@ -1181,9 +1067,9 @@ function showLessons() {
       <span class="rom">fo3 cing4${BASE ? ` · ${mdone} done · ${mwritten} of ${TOTAL} lessons` : ' · perfectionnement'}</span></div>
     ${lessonNav('lessons')}
     ${BASE ? `<div class="bar" aria-hidden="true"><i style="width:${Math.round(100 * mdone / TOTAL)}%"></i></div>` : ''}
-    <div class="row"><button class="btn small line" data-go="course-find">Search lines &amp; notes</button><button class="btn small line" data-go="study-hub">My study</button>${done.size ? `<button class="btn small quiet" data-go="course-find?done=1">Practise completed lessons</button>` : ""}</div>
+    <div class="row"><button class="btn small line" data-go="course-find">Search lines &amp; notes</button><button class="btn small line" data-go="study-hub">Personal lists</button>${done.size ? `<button class="btn small quiet" data-go="course-find?done=1">Practise completed lessons</button>` : ""}</div>
     ${next ? `<div class="card raised nextcard">
-      <span class="eyebrow">${last === next.id ? 'Carry on' : 'Next lesson'}${dt ? ` · ${dt} done today` : ''}${st > 1 ? ` · ${st}-day streak` : ''}</span>
+      <span class="eyebrow">${last === next.id ? 'Carry on' : 'Next lesson'}</span>
       <div class="nc-main"><span class="nc-n">${lnum(next.id)}</span><span class="nc-t"><span class="han">${esc(next.title.hanji)}</span><span class="rom sub">${esc(next.title.tailo)} · ${esc(next.title.en)}</span></span>
         <button class="btn" data-go="lesson-${next.id}">${last === next.id ? 'Resume' : 'Start'} →</button></div></div>`
       : `<div class="card raised"><span class="eyebrow">All written lessons are done</span><span>New lessons will appear here as they are written.</span></div>`}
@@ -1996,7 +1882,7 @@ function showLists() {
   const m = $('#main');
   m.innerHTML = `<div class="col">
     ${pracHead('lists', 'your word lists')}
-    <button class="btn small line" data-go="study-hub">My study &amp; personal lists</button>
+    <button class="btn small line" data-go="study-hub">Personal lists</button>
     ${ks.length ? ks.map(k => { const [z, kind] = listKind(k), n = listIds(k).length;
       return `<button class="item" data-go="list-${encodeURIComponent(k)}"><span class="no han">${z}</span><span><span class="tt">${esc(listTitle(k))}</span><br><span class="ts">${kind ? kind + ' · ' : ''}${n} word${n === 1 ? '' : 's'}</span></span><span class="chev">›</span></button>`; }).join('')
       : `<div class="card"><b>No words yet</b><span class="sub">Tap a word, then <b>Add</b> on its card. It goes to the list of where you are: one list for all the lessons, one per podcast, per drama, per album, per book.</span></div>`}
