@@ -6,8 +6,49 @@ const VERSION = '__BUILD__';
 const SHELL = 'pyue-shell-' + VERSION, MEDIA = 'pyue-media-1';
 const PRECACHE = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
+// Check only the beginning of the response. A competing Pages build may serve
+// the repository README as HTTP 200. Never let it replace an installed app.
+async function isReader(response) {
+  if (response.status !== 200 || !response.body) return false;
+  const reader = response.clone().body.getReader();
+  const decoder = new TextDecoder();
+  let head = '';
+  try {
+    while (head.length < 8192) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      head += decoder.decode(value.subarray(0, 8192), { stream: true });
+      if (head.includes('<link rel="manifest" href="manifest.webmanifest">')) return true;
+      if (head.includes('</head>')) break;
+    }
+    return false;
+  } finally { reader.cancel().catch(() => {}); }
+}
+
+async function readerNavigation(req, shell, event) {
+  const cache = await caches.open(shell);
+  try {
+    const response = await fetch(req);
+    if (!await isReader(response)) return (await cache.match('./')) || response;
+    const copy = response.clone();
+    event.waitUntil(cache.put("./", copy).catch(() => {}));
+    return response;
+  } catch (error) {
+    const hit = await cache.match('./');
+    if (hit) return hit;
+    throw error;
+  }
+}
+
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const response = await fetch('./', {cache: 'reload'});
+    if (!await isReader(response)) throw new Error('Reader unavailable');
+    const cache = await caches.open(SHELL);
+    await cache.addAll(PRECACHE.filter(path => path !== './'));
+    await cache.put('./', response);
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith('pyue-shell-') && k !== SHELL) || (k.startsWith('pyue-media-') && k !== MEDIA)).map(k => caches.delete(k))))
@@ -20,13 +61,8 @@ self.addEventListener('fetch', e => {
   if (req.mode === 'navigate') {
     const root = new URL('./', self.registration.scope).pathname;
     const app = url.origin === location.origin && (url.pathname === root || url.pathname === root + 'index.html');
-    e.respondWith(fetch(req).then(response => {
-      if (app && response.ok) {
-        const copy = response.clone();
-        e.waitUntil(caches.open(SHELL).then(cache => cache.put('./', copy)));
-      }
-      return response;
-    }).catch(() => caches.match('./')));
+    if (app) e.respondWith(readerNavigation(req, SHELL, e));
+    else e.respondWith(fetch(req).catch(() => caches.match(req).then(hit => hit || caches.match('./'))));
     return;
   }
   // 粵字's side file (yuezi-more.json?v=content hash), fetched by the page the first time 粵字 is opened: kept with
