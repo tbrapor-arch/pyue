@@ -527,6 +527,11 @@ core = open(os.path.join(ROOT, 'app/src/sinitic-core.js'), encoding='utf-8').rea
 if tpl.count('/*__SINITIC_CORE__*/') != 1:
     raise ValueError('Missing or duplicated Sinitic core marker')
 tpl = tpl.replace('/*__SINITIC_CORE__*/', core)
+modules = '\n'.join(open(os.path.join(ROOT, 'app/src', name), encoding='utf-8').read()
+                    for name in ('reader-data.js', 'course-search.js'))
+if tpl.count('/*__READER_MODULES__*/') != 1:
+    raise ValueError('Missing or duplicated reader module marker')
+tpl = tpl.replace('/*__READER_MODULES__*/', modules)
 inline_text = json.dumps(data, ensure_ascii=False) + tpl.replace('㐀-鿿', '').replace('豈-﫿', '')
 tpl = tpl.replace('/*__FONTS__*/', tailo_font_css() + '\n' + han_font_css(inline_text))
 # the side file's own glyphs: injected as a <style> when it arrives (same font families, its characters only)
@@ -538,7 +543,16 @@ open(os.path.join(ROOT, 'app/dist/yuezi-more.json'), 'w', encoding='utf-8').writ
 data['yzMore'] = 'yuezi-more.json?v=' + hashlib.sha1(side_json.encode()).hexdigest()[:10]
 print(f'yuezi-more.json: {sum(len(g["items"]) for g in more)} characters, {len(side_dict)} word cards '
       f'({len(full)} full), {len(side_json.encode()) // 1024} KB')
-payload = json.dumps(data, ensure_ascii=False).replace('</', '<\\/')
+# Independent inert JSON blocks. Escape every '<' to keep script boundaries intact.
+def reader_json(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+
+
+course = dict(data)
+lexicon = course.pop('dict')
+payload = reader_json(course)
+dictionary_json = reader_json(lexicon)
+tpl = tpl.replace('/*__LEXICON__*/null', dictionary_json)
 out = os.path.join(ROOT, 'app/dist/index.html')
 open(out, 'w', encoding='utf-8').write(unicodedata.normalize('NFC', tpl.replace('/*__DATA__*/null', payload)))
 from collections import Counter  # noqa: E402
